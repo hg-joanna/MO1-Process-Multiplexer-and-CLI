@@ -1,5 +1,8 @@
 #include "ConsoleManager.h"
+#include "Config.h"
+#include "Utils.h"
 #include <iostream>
+#include <iomanip>
 #include <string>
 
 void ConsoleManager::displayHeader(){
@@ -28,34 +31,68 @@ void ConsoleManager::clearScreen(){
 }
 
 void ConsoleManager::run() {
-    std::string input;
+    // Keep ConsoleManager lightweight: just show the header and return.
+    // The main program owns the interactive loop so commands and scheduler
+    // lifecycle are handled there.
     displayHeader();
     std::cout << "root:\\> ";
+}
+
+void ConsoleManager::printScreenLs(const Scheduler& scheduler) {
+    SchedulerSnapshot snap = scheduler.getSnapshot();
+    int coresAvailable = snap.numCores - snap.coresUsed;
+    int utilization = (snap.numCores > 0) ? (snap.coresUsed * 100 / snap.numCores) : 0;
+
+    std::cout << "\nCPU utilization: " << utilization << "%\n";
+    std::cout << "Cores used: " << snap.coresUsed << "\n";
+    std::cout << "Cores available: " << coresAvailable << "\n\n";
+    std::cout << "--------------------------------\n";
+
+    std::cout << "Running processes:\n";
+    for (auto& proc : snap.allProcessesInOrder) {
+        if (proc->state.load() == ProcState::RUNNING) {
+            std::cout << std::left << std::setw(10) << proc->name
+                       << " (" << proc->getStartTimestamp() << ")"
+                       << "   Core: " << proc->coreId.load()
+                       << "    " << proc->currentInstruction.load()
+                       << " / " << proc->totalInstructions << "\n";
+        }
+    }
+
+    std::cout << "\nFinished processes:\n";
+    for (auto& proc : snap.finishedInOrder) {
+        std::cout << std::left << std::setw(10) << proc->name
+                   << " (" << proc->getStartTimestamp() << ")"
+                   << "   Finished"
+                   << "    " << proc->totalInstructions
+                   << " / " << proc->totalInstructions << "\n";
+    }
+    std::cout << "--------------------------------\n\n";
+}
+
+void ConsoleManager::runSubScreen(std::shared_ptr<Process> proc) {
+    if (!proc) return;
+    std::string subLine;
     
-    while (std::getline(std::cin, input)) {
-        if(input.empty()){
-            displayHeader();
-            std::cout << "root:\\> ";
-            continue;
-        }
+    std::cout << "\n------------------------------------------------------\n";
+    std::cout << "Attached to Process Screen: " << proc->name << "\n";
+    std::cout << "Type 'process-smi' for stats, or 'exit' to detach.\n";
+    std::cout << "------------------------------------------------------\n\n";
 
-        if (input == "exit") {
+    while (true) {
+        std::cout << proc->name << ":\\> ";
+        if (!std::getline(std::cin, subLine)) break;
+        subLine = utils::trim(subLine);
+        if (subLine.empty()) continue;
+
+        if (subLine == "process-smi") {
+            proc->printSmi();
+        } else if (subLine == "exit") {
             clearScreen();
+            displayHeader();
             break;
-        } else if (input == "clear") {
-            clearScreen();
-            displayHeader();
-        } else if (
-            input == "initialize" || 
-            input == "screen" || 
-            input == "scheduler-start" || 
-            input == "scheduler-stop" || 
-            input == "report-util") {
-            std::cout << input << " command recognized. Doing something.\n";
         } else {
-            std::cout << "Command not yet implemented: " << input << "\n";
+            std::cout << "Unknown subcommand. Available: process-smi, exit\n";
         }
-
-        std::cout << "\nroot:\\> ";
     }
 }
